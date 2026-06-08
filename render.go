@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"html/template"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/feeds"
+	"github.com/snabb/sitemap"
 )
 
 type Data interface{}
@@ -44,7 +46,9 @@ func RenderPage(tpl template.Template, tplData interface{}, outPath string) {
 		Fatal(err.Error())
 	}
 	defer func() {
-		outFile.Close()
+		if err := outFile.Close(); err != nil {
+			Fatal(err.Error())
+		}
 	}()
 	defer wg.Done()
 	// Template render
@@ -130,12 +134,56 @@ func GenerateRSS(articles Collections) {
 	}
 }
 
+// Generate sitemap page
+func GenerateSitemap(articles Collections) {
+	defer wg.Done()
+
+	if globalConfig.Site.Url != "" {
+		sm := sitemap.New()
+
+		globalModTime := time.Now()
+		sm.Add(&sitemap.URL{
+			Loc:        globalConfig.Site.Url,
+			LastMod:    &globalModTime,
+			ChangeFreq: sitemap.Weekly,
+		})
+
+		for _, item := range articles {
+			article := item.(Article)
+
+			var lastModTime time.Time
+			if article.MTime.After(article.Time) {
+				lastModTime = article.MTime
+			} else {
+				lastModTime = article.Time
+			}
+
+			sm.Add(&sitemap.URL{
+				Loc:        globalConfig.Site.Url + "/" + article.Link,
+				LastMod:    &lastModTime,
+				ChangeFreq: sitemap.Weekly,
+			})
+		}
+
+		var sitemap bytes.Buffer
+		if _, err := sm.WriteTo(&sitemap); err != nil {
+			Fatal(err.Error())
+		}
+		err := os.WriteFile(filepath.Join(publicPath, "sitemap.xml"), sitemap.Bytes(), 0644)
+		if err != nil {
+			Fatal(err.Error())
+		}
+	}
+}
+
 // Generate article list page
 func RenderArticleList(rootPath string, articles Collections, tagName string) {
 	defer wg.Done()
 	// Create path
 	pagePath := filepath.Join(publicPath, rootPath)
-	os.MkdirAll(pagePath, 0777)
+	if err := os.MkdirAll(pagePath, 0777); err != nil {
+		Fatal(err.Error())
+	}
 	// Split page
 	limit := globalConfig.Site.Limit
 	total := len(articles)
@@ -199,6 +247,11 @@ func GenerateJSON(articles Collections) {
 		}
 		datas = append(datas, data)
 	}
-	str, _ := json.Marshal(datas)
-	os.WriteFile(filepath.Join(publicPath, "index.json"), []byte(str), 0644)
+	str, err := json.Marshal(datas)
+	if err != nil {
+		Fatal(err.Error())
+	}
+	if err := os.WriteFile(filepath.Join(publicPath, "index.json"), str, 0644); err != nil {
+		Fatal(err.Error())
+	}
 }
